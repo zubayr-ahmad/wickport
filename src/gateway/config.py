@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     queue_wait_timeout: float = Field(default=30, gt=0)
     max_body_bytes: int = Field(default=262_144, gt=0)
     max_pending_usage: int = Field(default=10_000, gt=0)
+    wickport_ui_enabled: bool = False
+    wickport_operator_email: str = ""
+    wickport_operator_password: SecretStr = SecretStr("")
+    wickport_ui_directory: Path = Path("web/dist")
+    wickport_ui_secure_cookie: bool = True
 
     @field_validator("database_url")
     @classmethod

@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse
 from gateway.accounting import UsageWorker
 from gateway.api import router
 from gateway.config import Settings
+from gateway.console import register_console
 from gateway.database import create_database
 from gateway.errors import GatewayError
 from gateway.inference import InferenceService
@@ -70,6 +71,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_body_bytes)
     app.include_router(router)
+    if settings.wickport_ui_enabled:
+        register_console(app, settings)
 
     @app.get("/health", include_in_schema=False)
     async def health() -> dict:

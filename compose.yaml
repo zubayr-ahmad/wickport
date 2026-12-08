@@ -7,6 +7,10 @@ services:
         condition: service_healthy
     environment:
       OLLAMA_URL: http://ollama:11434
+      WICKPORT_UI_ENABLED: ${WICKPORT_UI_ENABLED:-false}
+      WICKPORT_OPERATOR_EMAIL: ${WICKPORT_OPERATOR_EMAIL:-}
+      WICKPORT_OPERATOR_PASSWORD: ${WICKPORT_OPERATOR_PASSWORD:-}
+      WICKPORT_UI_SECURE_COOKIE: ${WICKPORT_UI_SECURE_COOKIE:-true}
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
     volumes:

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
@@ -193,19 +193,25 @@ def requests(
     offset: int,
 ) -> list[dict]:
     request = InferenceRequest
-    statement = select(
-        request.id,
-        request.api_key_id,
-        request.model_id,
-        request.status,
-        request.created_at,
-        request.finished_at,
-        request.input_tokens,
-        request.output_tokens,
-        request.reserved_input_tokens,
-        request.reserved_output_tokens,
-        request.http_status,
-        request.error_code,
+    statement = (
+        select(
+            request.id,
+            request.api_key_id,
+            ApiKey.name.label("key_name"),
+            request.model_id,
+            Model.alias.label("model"),
+            request.status,
+            request.created_at,
+            request.finished_at,
+            request.input_tokens,
+            request.output_tokens,
+            request.reserved_input_tokens,
+            request.reserved_output_tokens,
+            request.http_status,
+            request.error_code,
+        )
+        .join(ApiKey, ApiKey.id == request.api_key_id)
+        .join(Model, Model.id == request.model_id)
     )
     if key_id:
         statement = statement.where(request.api_key_id == key_id)
@@ -218,3 +224,69 @@ def requests(
                 statement.order_by(request.created_at.desc()).limit(limit).offset(offset),
             )
         ]
+
+
+def models(engine: Engine, limit: int, offset: int) -> list[dict]:
+    fields = ModelConfiguration.model_fields
+    statement = (
+        select(*(getattr(Model, field) for field in fields), Model.is_active)
+        .order_by(Model.alias)
+        .limit(limit)
+        .offset(offset)
+    )
+    with Session(engine) as session:
+        return [dict(row) for row in session.execute(statement).mappings()]
+
+
+def overview(engine: Engine) -> dict[str, int]:
+    day_start = quota_day_start()
+    now = utcnow()
+    today = InferenceRequest.created_at >= day_start
+    with Session(engine) as session:
+        requests_today, tokens_today = session.execute(
+            select(
+                func.count(InferenceRequest.id),
+                func.coalesce(func.sum(InferenceRequest.input_tokens), 0)
+                + func.coalesce(func.sum(InferenceRequest.output_tokens), 0),
+            ).where(today)
+        ).one()
+        active_keys = session.scalar(
+            select(func.count(ApiKey.id))
+            .join(User)
+            .where(
+                User.is_active.is_(True),
+                ApiKey.revoked_at.is_(None),
+                (ApiKey.expires_at.is_(None)) | (ApiKey.expires_at > now),
+            )
+        )
+        active_models = session.scalar(
+            select(func.count(Model.id)).where(Model.is_active.is_(True))
+        )
+    return {
+        "requests_today": requests_today,
+        "tokens_today": tokens_today,
+        "active_keys": active_keys,
+        "active_models": active_models,
+    }
+
+
+def activity(engine: Engine, days: int) -> list[dict]:
+    first_day = quota_day_start() - timedelta(days=days - 1)
+    request = InferenceRequest
+    day = func.date(request.created_at)
+    statement = (
+        select(
+            day.label("day"),
+            func.count(request.id).label("requests"),
+            (
+                func.coalesce(func.sum(request.input_tokens), 0)
+                + func.coalesce(func.sum(request.output_tokens), 0)
+            ).label("tokens"),
+        )
+        .where(request.created_at >= first_day)
+        .group_by(day)
+    )
+    with Session(engine) as session:
+        totals = {row.day: row._mapping for row in session.execute(statement)}
+    dates = [(first_day + timedelta(days=offset)).date().isoformat() for offset in range(days)]
+    return [dict(totals.get(date, {"day": date, "requests": 0, "tokens": 0})) for date in dates]
