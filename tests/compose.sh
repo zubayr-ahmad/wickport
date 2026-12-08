@@ -9,7 +9,7 @@ docker compose exec -T ollama ollama pull "$model"
 docker compose exec -T gateway wickport-admin model-set "$model"
 
 user_id=$(docker compose exec -T gateway wickport-admin user-add "Smoke test" | jq -er .user_id)
-key=$(docker compose exec -T gateway wickport-admin key-create "$user_id" "Inference" --rpm 1)
+key=$(docker compose exec -T gateway wickport-admin key-create "$user_id" "Inference")
 api_key=$(jq -er .api_key <<<"$key")
 key_id=$(jq -er .key_id <<<"$key")
 auth="Authorization: Bearer $api_key"

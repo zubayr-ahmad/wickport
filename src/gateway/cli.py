@@ -33,8 +33,7 @@ Budget = Annotated[int | None, typer.Option(min=0)]
 def admin_database() -> Iterator[Engine]:
     settings = Settings()
     with ExitStack() as resources:
-        listener = configure_logging(settings.log_dir / "admin", settings.log_level)
-        resources.callback(listener.stop)
+        resources.enter_context(configure_logging(settings.log_level))
         try:
             database = create_database(settings)
             resources.callback(database.dispose)

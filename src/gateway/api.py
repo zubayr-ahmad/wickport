@@ -27,7 +27,7 @@ async def authenticated_key(
 
     def verify_key() -> None:
         with Session(request.app.state.engine) as session:
-            authenticate(session, raw_key, request.app.state.cache)
+            authenticate(session, raw_key)
 
     # Check credentials before waiting for capacity. Admission checks them again on reservation.
     await anyio.to_thread.run_sync(verify_key)

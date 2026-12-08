@@ -1,7 +1,0 @@
-simulation: gateway-local
-routing: header
-mocks:
-  - name: ollama
-    routeKey: ollama
-    origin: 127.0.0.1
-    path: postman/mocks/ollama

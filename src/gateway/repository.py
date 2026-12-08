@@ -3,7 +3,6 @@ from datetime import datetime, timedelta
 from sqlalchemy import Engine, case, func, select, update
 from sqlalchemy.orm import Session
 
-from gateway.cache import AccessCache, BudgetSnapshot, CachedKey
 from gateway.errors import GatewayError
 from gateway.models import ApiKey, InferenceRequest, Model, User, utcnow
 from gateway.quotas import quota_day_start
@@ -14,24 +13,7 @@ REQUEST_RATE_WINDOW = timedelta(minutes=1)
 INVALID_KEY_MESSAGE = "Missing, invalid, expired, or revoked API key"
 
 
-def authenticate(
-    session: Session, raw_key: str, cache: AccessCache | None = None
-) -> ApiKey | CachedKey:
-    if cache is None:
-        return _load_active_api_key(session, raw_key)
-
-    key, revision = cache.get_key(raw_key)
-    if key is None:
-        key = CachedKey.model_validate(_load_active_api_key(session, raw_key))
-        # A concurrent revocation can invalidate the revision while the database read runs.
-        key.revision = revision
-        cache.put_key(raw_key, key)
-    if key.expires_at is not None and key.expires_at <= utcnow():
-        raise GatewayError("invalid_api_key", INVALID_KEY_MESSAGE, 401)
-    return key
-
-
-def _load_active_api_key(session: Session, raw_key: str) -> ApiKey:
+def authenticate(session: Session, raw_key: str) -> ApiKey:
     key = session.scalar(
         select(ApiKey)
         .join(User, User.id == ApiKey.user_id)
@@ -47,10 +29,26 @@ def _load_active_api_key(session: Session, raw_key: str) -> ApiKey:
     return key
 
 
-def _load_budget_snapshot(session: Session, key_id: str, admitted_at: datetime) -> BudgetSnapshot:
+def _check_admission_limits(
+    session: Session,
+    key: ApiKey,
+    context_tokens: int,
+    output_tokens: int,
+    admitted_at: datetime,
+) -> None:
     request = InferenceRequest
-    day_start = quota_day_start(admitted_at)
-    input_tokens, output_tokens = session.execute(
+    recent_requests = session.scalar(
+        select(func.count())
+        .select_from(request)
+        .where(
+            request.api_key_id == key.id,
+            request.created_at > admitted_at - REQUEST_RATE_WINDOW,
+        )
+    )
+    if recent_requests >= key.requests_per_minute:
+        raise GatewayError("rate_limited", "Request rate limit exceeded", 429, retry_after=60)
+
+    used_input, used_output = session.execute(
         select(
             func.coalesce(
                 func.sum(
@@ -70,36 +68,10 @@ def _load_budget_snapshot(session: Session, key_id: str, admitted_at: datetime) 
                 ),
                 0,
             ),
-        ).where(request.api_key_id == key_id, request.created_at >= day_start)
+        ).where(request.api_key_id == key.id, request.created_at >= quota_day_start(admitted_at))
     ).one()
-    recent = session.scalars(
-        select(request.created_at).where(
-            request.api_key_id == key_id, request.created_at > admitted_at - REQUEST_RATE_WINDOW
-        )
-    )
-    return BudgetSnapshot(
-        day=day_start.date(),
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        recent_requests=[value.timestamp() for value in recent],
-    )
-
-
-def _check_admission_limits(
-    key: CachedKey | ApiKey,
-    budget: BudgetSnapshot,
-    context_tokens: int,
-    output_tokens: int,
-    admitted_at: datetime,
-) -> None:
-    cutoff = (admitted_at - REQUEST_RATE_WINDOW).timestamp()
-    budget.recent_requests = [
-        timestamp for timestamp in budget.recent_requests if timestamp > cutoff
-    ]
-    if len(budget.recent_requests) >= key.requests_per_minute:
-        raise GatewayError("rate_limited", "Request rate limit exceeded", 429, retry_after=60)
-    projected_input = budget.input_tokens + context_tokens
-    projected_output = budget.output_tokens + output_tokens
+    projected_input = used_input + context_tokens
+    projected_output = used_output + output_tokens
     token_limits = (
         (key.input_token_limit, projected_input),
         (key.output_token_limit, projected_output),
@@ -109,13 +81,11 @@ def _check_admission_limits(
         raise GatewayError("quota_exceeded", "Insufficient token budget for this request", 429)
 
 
-def reserve(
-    engine: Engine, raw_key: str, body: ChatRequest, cache: AccessCache | None = None
-) -> Admission:
+def reserve(engine: Engine, raw_key: str, body: ChatRequest) -> Admission:
     """Serialize admission in SQLite so concurrent requests cannot overspend."""
     with Session(engine, expire_on_commit=False) as session:
         session.connection().exec_driver_sql("BEGIN IMMEDIATE")
-        key = authenticate(session, raw_key, cache)
+        key = authenticate(session, raw_key)
         model = session.scalar(select(Model).where(Model.alias == body.model, Model.is_active))
         if model is None:
             raise GatewayError("model_not_found", "Model is unavailable", 404)
@@ -130,16 +100,7 @@ def reserve(
                 "model_limit_exceeded", "Requested context or output exceeds model limits", 422
             )
         admitted_at = utcnow()
-        cached_budget = cache.get_budget(key, admitted_at.date()) if cache else None
-        budget = cached_budget or _load_budget_snapshot(session, key.id, admitted_at)
-        try:
-            _check_admission_limits(key, budget, context_tokens, output_tokens, admitted_at)
-        except GatewayError:
-            if cached_budget is None:
-                raise
-            # Reconciled usage can free conservatively cached reservations.
-            budget = _load_budget_snapshot(session, key.id, admitted_at)
-            _check_admission_limits(key, budget, context_tokens, output_tokens, admitted_at)
+        _check_admission_limits(session, key, context_tokens, output_tokens, admitted_at)
         request = InferenceRequest(
             api_key_id=key.id,
             model_id=model.id,
@@ -149,11 +110,6 @@ def reserve(
         )
         session.add(request)
         session.flush()
-        if cache:
-            budget.input_tokens += context_tokens
-            budget.output_tokens += output_tokens
-            budget.recent_requests.append(admitted_at.timestamp())
-            cache.put_budget(key, budget)
         session.commit()
         return Admission(
             request_id=request.id,

@@ -12,7 +12,7 @@ LABEL org.opencontainers.image.title="Wickport" org.opencontainers.image.license
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
 WORKDIR /app
 RUN groupadd --system gateway && useradd --system --gid gateway gateway \
-    && install -d -o gateway -g gateway -m 0700 /app/data /app/logs
+    && install -d -o gateway -g gateway -m 0700 /app/data
 COPY --from=builder /app/.venv ./.venv
 COPY alembic.ini LICENSE ./
 COPY migrations ./migrations

@@ -8,7 +8,6 @@ import anyio
 from sqlalchemy import Engine
 
 from gateway.accounting import UsageWorker
-from gateway.cache import AccessCache
 from gateway.config import Settings
 from gateway.contracts import InferenceEngine
 from gateway.errors import GatewayError
@@ -51,9 +50,7 @@ class InferenceService:
         upstream: InferenceEngine,
         usage: UsageWorker,
         settings: Settings,
-        cache: AccessCache | None = None,
     ) -> None:
-        self.cache = cache
         self.engine = engine
         self.upstream = upstream
         self.usage = usage
@@ -66,9 +63,7 @@ class InferenceService:
         acquired = monotonic()
         try:
             await anyio.to_thread.run_sync(self.usage.check_capacity)
-            admission = await anyio.to_thread.run_sync(
-                reserve, self.engine, raw_key, body, self.cache
-            )
+            admission = await anyio.to_thread.run_sync(reserve, self.engine, raw_key, body)
             logger.info(
                 f"inference_admitted request_id={admission.request_id} "
                 f"queue_ms={int((acquired - started) * 1000)} "

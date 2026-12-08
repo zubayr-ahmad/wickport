@@ -5,6 +5,8 @@ from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, MetaData, S
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.types import TypeDecorator
 
+from gateway.security import KEY_PREFIX_LENGTH
+
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
@@ -64,7 +66,7 @@ class ApiKey(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     name: Mapped[str] = mapped_column(String(120))
     key_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    key_prefix: Mapped[str] = mapped_column(String(16))
+    key_prefix: Mapped[str] = mapped_column(String(KEY_PREFIX_LENGTH))
     expires_at: Mapped[datetime | None]
     revoked_at: Mapped[datetime | None]
     requests_per_minute: Mapped[int] = mapped_column(default=10)

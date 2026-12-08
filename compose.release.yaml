@@ -1,4 +1,0 @@
-services:
-  gateway:
-    build: !reset null
-    image: ${WICKPORT_IMAGE:?Set WICKPORT_IMAGE to a versioned Wickport image}

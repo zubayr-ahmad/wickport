@@ -3,7 +3,7 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "wickport_01"
+revision = "001"
 down_revision = None
 branch_labels = None
 depends_on = None

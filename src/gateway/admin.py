@@ -3,11 +3,10 @@ from datetime import datetime
 from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
 
-from gateway.cache import invalidate_access_cache
 from gateway.models import ApiKey, InferenceRequest, Model, User, utcnow
 from gateway.quotas import quota_day_start
 from gateway.schemas import KeyLimits, ModelConfiguration
-from gateway.security import generate_key, hash_key
+from gateway.security import KEY_PREFIX_LENGTH, generate_key, hash_key
 
 
 def enroll_user(engine: Engine, user: User, key_name: str, limits: KeyLimits) -> dict[str, str]:
@@ -20,7 +19,7 @@ def enroll_user(engine: Engine, user: User, key_name: str, limits: KeyLimits) ->
             user_id=user.id,
             name=key_name,
             key_hash=hash_key(raw_key),
-            key_prefix=raw_key[:11],
+            key_prefix=raw_key[:KEY_PREFIX_LENGTH],
             **limits.model_dump(),
         )
         session.add(key)
@@ -51,7 +50,7 @@ def issue_key(
             user_id=user_id,
             name=name,
             key_hash=hash_key(raw_key),
-            key_prefix=raw_key[:11],
+            key_prefix=raw_key[:KEY_PREFIX_LENGTH],
             expires_at=expires_at,
             **limits.model_dump(),
         )
@@ -70,7 +69,6 @@ def change_key(engine: Engine, key_id: str, values: dict) -> None:
         KeyLimits.model_validate(limits)
         for name, value in values.items():
             setattr(key, name, value)
-    invalidate_access_cache()
 
 
 def change_user(engine: Engine, user_id: str, active: bool) -> None:
@@ -79,7 +77,6 @@ def change_user(engine: Engine, user_id: str, active: bool) -> None:
         if user is None:
             raise ValueError("User does not exist")
         user.is_active = active
-    invalidate_access_cache()
 
 
 def save_model(engine: Engine, configuration: ModelConfiguration, active: bool) -> None:
@@ -186,7 +183,6 @@ def resolve_request(engine: Engine, request_id: str, input_tokens: int, output_t
         )
         if result.rowcount != 1:
             raise ValueError("Request does not exist or is not unknown")
-    invalidate_access_cache()
 
 
 def requests(

@@ -2,20 +2,6 @@
 
 ## Client setup
 
-Configure LangChain's `ChatOllama` client to send your gateway key.
-
-```python
-import os
-
-from langchain_ollama import ChatOllama
-
-model = ChatOllama(
-    base_url="http://127.0.0.1:8000",
-    model="smollm2:135m-instruct-q4_K_M",
-    client_kwargs={"headers": {"Authorization": f"Bearer {os.environ['GATEWAY_API_KEY']}"}},
-)
-```
-
 Use `stream: false` to get a single JSON response. The gateway accepts a restricted set of Ollama chat options. Its OpenAPI docs describe the supported request fields.
 
 | Response | Meaning |
@@ -64,32 +50,8 @@ The host setup reads environment variables or an optional `.env`. See [the examp
 
 For remote clients, use an HTTPS reverse proxy on the host and forward requests to the gateway's loopback port. Configure the proxy to pass through streaming responses and keep Ollama private. Store the proxy configuration and any real credentials on the deployment host.
 
-The default host database is `sqlite:///data/gateway.db`. To store it elsewhere, set `DATABASE_URL` to the desired SQLite path and give the gateway write access to its parent directory.
+The default host database is `sqlite:///data/gateway.db`. To store it elsewhere, set `DATABASE_URL` to the desired SQLite path and give Wickport permission to create and write to its parent directory.
 
-Optional Redis caches authentication and admission data. SQLite durably records reservations. Leave `REDIS_URL` empty to use SQLite directly. Use the same loopback Redis URL for the gateway and admin CLI so revocations can invalidate the cache. If invalidation fails, cached credentials can remain usable for up to the 30-second authentication TTL.
+Wickport writes JSON logs with UTC timestamps to stderr. Use `docker compose logs gateway` in Compose. Set log retention through Docker or the host's service manager.
 
-Logs are JSON and rotate daily at UTC midnight or after 5 MB. CLI audit logs live under `logs/admin/`. Set host log retention as needed.
-
-## Diagnostics
-
-This command checks connectivity and transaction support on the configured database.
-
-```sh
-uv run python scripts/check_database.py
-```
-
-The benchmark compares time to first visible output, prompt processing time, and generation speed.
-
-```sh
-uv run python scripts/benchmark_inference.py --gateway \
-  --base-url http://127.0.0.1:8000 --model smollm2:135m-instruct-q4_K_M --context 2048 --threads 2 --runs 2
-```
-
-The benchmark reads `GATEWAY_API_KEY` from the environment or an ignored local `.env`. The adapter defaults to two CPU threads and one hour of model retention. Use `--threads 1` to compare. Run workloads with realistic prompt lengths and tool schemas when comparing hosts or models.
-
-The [Postman simulation](../postman/simulations/gateway.sim.yaml) covers normal, failed, and truncated Ollama responses without loading a model. Run the simulator and the check in separate terminals.
-
-```sh
-postman simulation run postman/simulations/gateway.sim.yaml --port 4010 --no-history
-uv run python scripts/check_simulation.py
-```
+`OLLAMA_URL` accepts the address of an operator-managed Ollama server. Keep that server on a trusted network. Wickport leaves CPU threading and model retention to Ollama.

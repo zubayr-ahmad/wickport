@@ -1,4 +1,3 @@
-import json
 from collections.abc import AsyncIterator
 
 import httpx
@@ -9,7 +8,7 @@ from gateway.schemas import Admission, ChatRequest, OllamaChunk
 
 
 class OllamaAdapter:
-    """Talk only to the existing local Ollama daemon; never install or manage it."""
+    """Send chat requests to the configured Ollama server."""
 
     def __init__(self, client: httpx.AsyncClient) -> None:
         self.client = client
@@ -18,13 +17,11 @@ class OllamaAdapter:
         payload = body.model_dump(exclude_none=True)
         payload["model"] = admission.ollama_tag
         payload["stream"] = True
-        payload["keep_alive"] = "1h"
         payload["options"].update(
             num_ctx=admission.context_tokens,
             num_predict=admission.output_tokens,
             temperature=admission.temperature,
         )
-        payload["options"].setdefault("num_thread", 2)
         try:
             async with self.client.stream("POST", "/api/chat", json=payload) as response:
                 if response.status_code != 200:
@@ -52,7 +49,7 @@ async def read_chunks(response: httpx.Response, alias: str) -> AsyncIterator[Oll
             yield chunk
             if chunk.done:
                 return
-    except (ValidationError, json.JSONDecodeError) as error:
+    except ValidationError as error:
         raise GatewayError(
             "invalid_upstream_response", "Invalid inference engine response", 502
         ) from error

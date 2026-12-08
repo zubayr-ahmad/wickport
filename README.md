@@ -7,7 +7,7 @@ Self-host an authenticated API for models running in Ollama. Give each applicati
 | Ollama-compatible chat | Streaming, tool calls, and structured JSON through `POST /api/chat` |
 | Access control | Named Bearer keys, optional expiry, and revocation through a local CLI |
 | Usage limits | Per-key requests per minute and daily input, output, and combined token budgets |
-| Storage | SQLite by default, with a durable queue for usage accounting |
+| Storage | SQLite with a durable queue for usage accounting |
 
 ## Quickstart with Docker Compose
 
@@ -22,7 +22,7 @@ docker compose exec gateway wickport-admin onboard
 
 Allow time and disk space for the first image and model downloads. The example uses a small [SmolLM2 model](https://ollama.com/library/smollm2:135m-instruct-q4_K_M) for the first request. Onboarding creates a user and key together. Save the `api_key` from its output. The gateway shows the raw key only at creation.
 
-The API listens at `http://127.0.0.1:8000`. Compose keeps Ollama on the private container network and stores models, the SQLite database, the usage queue, and logs in named volumes. `docker compose down` stops the stack and keeps its data. Use `GATEWAY_PORT` to select another local port. The default Compose setup uses CPU inference. See the [Ollama Docker guide](https://docs.ollama.com/docker) for GPU configuration.
+The API listens at `http://127.0.0.1:8000`. Compose keeps Ollama on the private container network and stores models, the SQLite database, and the usage queue in named volumes. `docker compose down` stops the stack and keeps its data. Use `GATEWAY_PORT` to select another local port. The default Compose setup uses CPU inference. See the [Ollama Docker guide](https://docs.ollama.com/docker) for GPU configuration.
 
 ## Run against Ollama already installed on your host
 
@@ -31,7 +31,6 @@ Start Ollama on loopback and install [uv](https://docs.astral.sh/uv/getting-star
 ```sh
 ollama pull smollm2:135m-instruct-q4_K_M
 uv sync --locked
-uv run python -c "from pathlib import Path; Path('data').mkdir(exist_ok=True)"
 uv run alembic upgrade head
 uv run wickport-admin model-set smollm2:135m-instruct-q4_K_M
 uv run wickport-admin onboard
@@ -67,7 +66,7 @@ Invoke-RestMethod http://127.0.0.1:8000/api/chat -Method Post `
 | `GET /health` | Check process liveness. |
 | `GET /docs` | Browse the gateway's OpenAPI documentation. |
 
-Clients send their conversation history and execute any requested tools. The gateway uses Ollama's chat API format. See the [client and operations guide](docs/operations.md) for LangChain, error responses, token accounting, and running behind HTTPS.
+Clients send their conversation history and execute any requested tools. The gateway uses Ollama's chat API format. See the [operations guide](docs/operations.md) for errors, accounting, and HTTPS.
 
 ## Manage access and models
 
@@ -92,6 +91,6 @@ uv run ruff format --check .
 uv run pytest -q
 ```
 
-The test suite exercises the HTTP API with an Ollama stand-in and SQLite. The integration test can use a local Redis instance when `TEST_REDIS_URL` is set. See the [operations guide](docs/operations.md) for the benchmark and Postman simulation.
+The test suite uses a temporary SQLite database and an Ollama stand-in. Create migrations with sequential revision IDs, starting with `001_initial_schema.py`. For the next schema change, run `uv run alembic revision --autogenerate --rev-id 002 -m "Describe schema change"` against an up-to-date development database and review the generated migration. The [release workflow](docs/releases.md#publish-a-release) also checks a real model in Compose.
 
-[Architecture](docs/architecture.md) · [Operations](docs/operations.md) · [Releases](docs/releases.md) · [MIT license](LICENSE)
+[Operations](docs/operations.md) · [Releases](docs/releases.md) · [MIT license](LICENSE)

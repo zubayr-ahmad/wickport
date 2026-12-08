@@ -46,7 +46,6 @@ class GenerationOptions(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=2)
     num_ctx: int | None = Field(default=None, gt=0)
     num_predict: int | None = Field(default=None, gt=0)
-    num_thread: int | None = Field(default=None, ge=1, le=2)
     seed: int | None = None
     top_k: int | None = Field(default=None, ge=0)
     top_p: float | None = Field(default=None, ge=0, le=1)

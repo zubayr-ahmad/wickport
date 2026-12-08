@@ -11,7 +11,9 @@ from gateway.database import create_database
 
 
 def test_initial_migration_creates_an_empty_model_catalog(tmp_path):
-    settings = Settings(_env_file=None, database_url=f"sqlite:///{tmp_path.as_posix()}/fresh.db")
+    settings = Settings(
+        _env_file=None, database_url=f"sqlite:///{tmp_path.as_posix()}/database/fresh.db"
+    )
     config = Config("alembic.ini")
     config.attributes["settings"] = settings
     command.upgrade(config, "head")
@@ -21,6 +23,7 @@ def test_initial_migration_creates_an_empty_model_catalog(tmp_path):
     try:
         with engine.connect() as connection:
             assert connection.scalar(text("SELECT count(*) FROM models")) == 0
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "001"
     finally:
         engine.dispose()
 
@@ -32,7 +35,7 @@ def test_failed_migration_rolls_back_schema_and_revision(engine, tmp_path):
         "import sqlalchemy as sa\n"
         "from alembic import op\n"
         'revision = "test_failure"\n'
-        'down_revision = "wickport_01"\n'
+        'down_revision = "001"\n'
         "def upgrade():\n"
         '    op.add_column("models", sa.Column("must_rollback", sa.Integer()))\n'
         '    raise RuntimeError("simulated migration failure")\n'
@@ -48,4 +51,4 @@ def test_failed_migration_rolls_back_schema_and_revision(engine, tmp_path):
         column["name"] for column in inspect(engine).get_columns("models")
     }
     with engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "wickport_01"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "001"

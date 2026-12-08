@@ -1,11 +1,11 @@
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
-COMPOSE_OLLAMA_URL = "http://ollama:11434"
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 
 class Settings(BaseSettings):
@@ -13,10 +13,8 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///data/gateway.db"
     ollama_url: str = "http://127.0.0.1:11434"
-    redis_url: SecretStr | None = None
     data_dir: Path = Path("data")
-    log_dir: Path = Path("logs")
-    log_level: str = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     database_timeout: float = Field(default=5, gt=0, le=30)
     upstream_timeout: float = Field(default=180, gt=0)
     max_waiting_requests: int = Field(default=4, ge=0, le=100)
@@ -24,32 +22,33 @@ class Settings(BaseSettings):
     max_body_bytes: int = Field(default=262_144, gt=0)
     max_pending_usage: int = Field(default=10_000, gt=0)
 
-    @field_validator("redis_url", mode="before")
-    @classmethod
-    def validate_redis_url(cls, value: str | SecretStr | None) -> str | SecretStr | None:
-        if value is None or value == "":
-            return None
-        parsed = urlsplit(value.get_secret_value() if isinstance(value, SecretStr) else value)
-        if parsed.scheme != "redis" or parsed.hostname not in LOOPBACK_HOSTS:
-            raise ValueError("Redis must use a local loopback endpoint")
-        return value
-
     @field_validator("database_url")
     @classmethod
     def validate_database_url(cls, value: str) -> str:
-        if not value.startswith("sqlite:///"):
+        try:
+            url = make_url(value)
+        except ArgumentError as error:
+            raise ValueError("DATABASE_URL must be a SQLite file URL") from error
+        if (
+            url.drivername != "sqlite"
+            or not url.database
+            or url.database == ":memory:"
+            or url.query
+        ):
             raise ValueError("DATABASE_URL must point to a local SQLite file")
-        if value.endswith("\\"):
-            raise ValueError("DATABASE_URL must not end with a backslash")
         return value
 
     @field_validator("ollama_url")
     @classmethod
     def validate_ollama_url(cls, value: str) -> str:
         endpoint = value.rstrip("/")
-        if endpoint == COMPOSE_OLLAMA_URL:
-            return endpoint
         parsed = urlsplit(endpoint)
-        if parsed.scheme != "http" or parsed.hostname not in LOOPBACK_HOSTS:
-            raise ValueError("Ollama must use a loopback HTTP endpoint or the Compose service URL")
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ValueError("OLLAMA_URL must be an HTTP(S) URL without credentials or parameters")
         return endpoint

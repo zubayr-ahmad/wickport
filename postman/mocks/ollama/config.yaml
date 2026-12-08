@@ -1,8 +1,0 @@
-version: 1
-name: ollama
-description: Local chat stand-in based on Ollama's documented NDJSON response contract.
-origin: 127.0.0.1
-interceptRequests: true
-scenarios:
-  - name: default
-    path: default.js
