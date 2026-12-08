@@ -29,11 +29,11 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          if [[ "$RELEASE_TAG" != "v$version" || ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "Expected the release tag to match the package version (v$version)." >&2
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Expected a release tag in the form vMAJOR.MINOR.PATCH." >&2
             exit 1
           fi
+          echo "RELEASE_VERSION=${RELEASE_TAG#v}" >> "$GITHUB_ENV"
           echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}:$RELEASE_TAG" >> "$GITHUB_ENV"
 
       - uses: docker/setup-qemu-action@29109295f81e9208d7d86ff1c6c12d2833863392 # v3.6.0
@@ -50,9 +50,10 @@ jobs:
         run: |
           docker buildx build --push --platform linux/amd64,linux/arm64 \
             --tag "$IMAGE" \
+            --build-arg "WICKPORT_BUILD_VERSION=$RELEASE_VERSION" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
+            --label "org.opencontainers.image.version=$RELEASE_VERSION" \
             --metadata-file "$RUNNER_TEMP/wickport-image.json" .
           digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/wickport-image.json")
           printf 'Published `%s`\n\nPinned image `%s@%s`\n' "$IMAGE" "${IMAGE%:*}" "$digest" >> "$GITHUB_STEP_SUMMARY"

@@ -82,6 +82,10 @@ To add another model, pull it into Ollama and register its tag with `wickport-ad
 
 Budgets reset at midnight UTC. Each key has independent limits shared across all active models. The gateway reserves the configured context and output allowance at admission, then reconciles actual usage after inference.
 
+## Optional web console
+
+Enable the [web console](docs/console.md) to manage models, users, API keys, and usage from your browser.
+
 ## Development
 
 ```sh
