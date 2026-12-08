@@ -1,0 +1,7 @@
+purpose: Exercise the gateway against an Ollama-compatible HTTP stand-in without loading a model.
+scenarios:
+  - A complete upstream response supplies separate input and output token counts.
+  - An upstream HTTP 500 becomes a gateway HTTP 502 for a non-streaming caller.
+  - A response without a terminal chunk becomes a gateway HTTP 502 for a non-streaming caller.
+verification: scripts/check_simulation.py
+limitations: Verify token bounds and model behavior separately against the Ollama runtime you deploy.

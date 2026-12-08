@@ -1,0 +1,13 @@
+**
+!pyproject.toml
+!uv.lock
+!LICENSE
+!src/
+!src/gateway/
+!src/gateway/*.py
+!alembic.ini
+!migrations/
+!migrations/*.py
+!migrations/script.py.mako
+!migrations/versions/
+!migrations/versions/*.py
