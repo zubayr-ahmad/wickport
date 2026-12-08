@@ -1,24 +1,28 @@
 import { useEffect, useState } from "react"
 import {
-  Activity, ArrowUpRight, ChartNoAxesColumnIncreasing, ChevronRight, Cpu, KeyRound, LayoutDashboard,
+  Activity, ArrowUpRight, ChartNoAxesColumnIncreasing, Cpu, KeyRound, LayoutDashboard,
   LogOut, MessageSquare, PanelTop, UsersRound,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { PasswordInput } from "@/components/ui/input"
+import { Toaster } from "@/components/ui/toast"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { admin } from "@/lib/api"
-import { Field, Notice, SaveForm } from "./components/common"
+import { Field, Notice, PageHeader, SaveForm } from "./components/common"
 import { Keys, Models, Users } from "./components/management"
 import { Overview, Requests, Usage } from "./components/activity"
 import { Playground } from "./components/playground"
 
 const navigation = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "models", label: "Models", icon: Cpu },
-  { id: "users", label: "Users", icon: UsersRound },
-  { id: "keys", label: "API keys", icon: KeyRound },
-  { id: "usage", label: "Token usage", icon: ChartNoAxesColumnIncreasing },
-  { id: "requests", label: "Requests", icon: Activity },
-  { id: "playground", label: "Playground", icon: MessageSquare },
+  { id: "overview", label: "Overview", icon: LayoutDashboard, group: "Monitor" },
+  { id: "requests", label: "Requests", icon: Activity, group: "Monitor" },
+  { id: "usage", label: "Token usage", icon: ChartNoAxesColumnIncreasing, group: "Monitor" },
+  { id: "keys", label: "API keys", icon: KeyRound, group: "Manage" },
+  { id: "users", label: "Users", icon: UsersRound, group: "Manage" },
+  { id: "models", label: "Models", icon: Cpu, group: "Manage" },
+  { id: "playground", label: "Playground", icon: MessageSquare, group: "Test" },
 ]
+const groups = [...new Set(navigation.map((item) => item.group))]
 
 function pageFromHash() {
   return navigation.find(({ id }) => window.location.hash === "#" + id)?.id || "overview"
@@ -34,6 +38,7 @@ function Brand() {
 }
 
 function SignIn({ notice, onSuccess }) {
+  const [capsLock, setCapsLock] = useState(false)
   return <main className="sign-in">
     <aside className="sign-in-brand">
       <Brand />
@@ -55,7 +60,9 @@ function SignIn({ notice, onSuccess }) {
         method: "POST", body: { email: form.get("email"), password: form.get("password") },
       })}>
         <Field label="Email" name="email" type="email" required autoComplete="username" autoFocus />
-        <Field label="Password" name="password" type="password" required autoComplete="current-password" />
+        <Field label="Password" hint={capsLock && "Caps Lock is on."}>
+          <PasswordInput name="password" required autoComplete="current-password" onKeyUp={(event) => setCapsLock(event.getModifierState("CapsLock"))} />
+        </Field>
       </SaveForm>
     </div></div>
   </main>
@@ -64,7 +71,8 @@ function SignIn({ notice, onSuccess }) {
 export function App() {
   const [session, setSession] = useState("loading")
   const [page, setPage] = useState(pageFromHash)
-  const [selectedUser, setSelectedUser] = useState(null)
+  const [filters, setFilters] = useState({})
+  const [header, setHeader] = useState(null)
   const [error, setError] = useState("")
   useEffect(() => {
     const signal = new AbortController()
@@ -92,7 +100,8 @@ export function App() {
     document.querySelector(".nav-link[aria-current=page]")?.scrollIntoView({ block: "nearest", inline: "nearest" })
   }, [page, session])
 
-  function navigate(next) {
+  function navigate(next, filter) {
+    setFilters(filter ? { [next]: filter } : {})
     window.location.hash = next
     setPage(next)
   }
@@ -101,7 +110,7 @@ export function App() {
     setError("")
     try {
       await admin("/session", { method: "DELETE" })
-      setSelectedUser(null)
+      setFilters({})
       setSession("signed-out")
     } catch (failure) {
       setError(failure.message)
@@ -111,23 +120,26 @@ export function App() {
   if (session === "loading") return <div className="loading-screen" role="status"><Brand /><p>Checking session…</p></div>
   if (session === "signed-out") return <SignIn notice={error} onSuccess={() => { setError(""); setSession("ready") }} />
 
+  const clearFilter = () => setFilters({})
   const views = {
     overview: <Overview navigate={navigate} />,
-    models: <Models />,
-    users: <Users onKeys={(user) => { setSelectedUser(user); navigate("keys") }} />,
-    keys: <Keys user={selectedUser} clearUser={() => setSelectedUser(null)} />,
+    requests: <Requests filter={filters.requests} clearFilter={clearFilter} />,
     usage: <Usage />,
-    requests: <Requests />,
+    keys: <Keys filter={filters.keys} clearFilter={clearFilter} navigate={navigate} />,
+    users: <Users onKeys={(user) => navigate("keys", user)} />,
+    models: <Models />,
     playground: <Playground />,
   }
-  return <div className="app-shell">
+  return <TooltipProvider delayDuration={300}><div className="app-shell">
     <a className="skip-link" href="#main-content" onClick={(event) => { event.preventDefault(); document.getElementById("main-content").focus() }}>Skip to content</a>
     <aside className="sidebar">
       <div className="sidebar-head"><Brand /><Button className="mobile-signout" variant="ghost" size="icon" onClick={signOut} aria-label="Sign out"><LogOut /></Button></div>
       <nav aria-label="Console">
-        {navigation.map(({ id, label, icon: Icon }) => <a key={id} className="nav-link" href={"#" + id}
-          aria-current={page === id ? "page" : undefined}
-          onClick={() => id === "keys" && setSelectedUser(null)}><Icon size={18} />{label}</a>)}
+        {groups.map((group) => <div className="nav-group" key={group}>
+          <span>{group}</span>
+          {navigation.filter((item) => item.group === group).map(({ id, label, icon: Icon }) => <a key={id} className="nav-link" href={"#" + id}
+            aria-current={page === id ? "page" : undefined} onClick={clearFilter}><Icon size={18} />{label}</a>)}
+        </div>)}
       </nav>
       <div className="sidebar-footer">
         <a className="nav-link" href="/docs" target="_blank" rel="noreferrer"><PanelTop size={18} />API reference<ArrowUpRight className="external" size={14} /></a>
@@ -135,11 +147,12 @@ export function App() {
       </div>
     </aside>
     <div className="workspace">
-      <header className="workspace-header"><span>Console</span><ChevronRight size={14} aria-hidden="true" /><strong>{navigation.find((item) => item.id === page)?.label}</strong></header>
+      <header className="workspace-header" ref={setHeader} />
       <main className="workspace-content" id="main-content" tabIndex={-1}>
         <Notice>{error}</Notice>
-        {views[page]}
+        <PageHeader value={header}>{views[page]}</PageHeader>
       </main>
     </div>
-  </div>
+    <Toaster />
+  </div></TooltipProvider>
 }

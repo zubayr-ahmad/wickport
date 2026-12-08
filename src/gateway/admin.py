@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta
+from typing import Literal
 
 from sqlalchemy import Engine, func, select, update
 from sqlalchemy.orm import Session
 
 from gateway.models import ApiKey, InferenceRequest, Model, User, utcnow
 from gateway.quotas import quota_day_start
+from gateway.repository import charged_tokens
 from gateway.schemas import KeyLimits, ModelConfiguration
 from gateway.security import KEY_PREFIX_LENGTH, generate_key, hash_key
 
@@ -91,6 +93,17 @@ def save_model(engine: Engine, configuration: ModelConfiguration, active: bool) 
 
 
 def users(engine: Engine, limit: int, offset: int) -> list[dict]:
+    now = utcnow()
+    active_keys = select(func.count(ApiKey.id)).where(
+        ApiKey.user_id == User.id,
+        ApiKey.revoked_at.is_(None),
+        ApiKey.expires_at.is_(None) | (ApiKey.expires_at > now),
+    )
+    last_used = (
+        select(func.max(InferenceRequest.created_at))
+        .join(ApiKey, ApiKey.id == InferenceRequest.api_key_id)
+        .where(ApiKey.user_id == User.id)
+    )
     with Session(engine) as session:
         rows = session.execute(
             select(
@@ -98,6 +111,9 @@ def users(engine: Engine, limit: int, offset: int) -> list[dict]:
                 User.name,
                 User.email,
                 User.is_active,
+                User.created_at,
+                active_keys.scalar_subquery().label("active_keys"),
+                last_used.scalar_subquery().label("last_used_at"),
             )
             .order_by(User.created_at.desc())
             .limit(limit)
@@ -106,19 +122,45 @@ def users(engine: Engine, limit: int, offset: int) -> list[dict]:
         return [dict(row._mapping) for row in rows]
 
 
-def keys(engine: Engine, user_id: str | None, limit: int, offset: int) -> list[dict]:
+def keys(
+    engine: Engine,
+    user_id: str | None,
+    limit: int,
+    offset: int,
+    *,
+    status: Literal["active", "expired", "revoked"] | None = None,
+) -> list[dict]:
+    request = InferenceRequest
+    now = utcnow()
+    today = (request.api_key_id == ApiKey.id) & (request.created_at >= quota_day_start(now))
     statement = (
         select(
             ApiKey.id,
             ApiKey.user_id,
             ApiKey.name,
             ApiKey.key_prefix,
+            ApiKey.created_at,
             ApiKey.expires_at,
             ApiKey.revoked_at,
             ApiKey.requests_per_minute,
             ApiKey.input_token_limit,
             ApiKey.output_token_limit,
             ApiKey.total_token_limit,
+            select(func.max(request.created_at))
+            .where(request.api_key_id == ApiKey.id)
+            .scalar_subquery()
+            .label("last_used_at"),
+            select(func.count(request.id)).where(today).scalar_subquery().label("requests_today"),
+            *(
+                select(func.coalesce(func.sum(charged_tokens(actual, reserved)), 0))
+                .where(today)
+                .scalar_subquery()
+                .label(name)
+                for name, actual, reserved in (
+                    ("input_tokens_today", request.input_tokens, request.reserved_input_tokens),
+                    ("output_tokens_today", request.output_tokens, request.reserved_output_tokens),
+                )
+            ),
         )
         .order_by(ApiKey.created_at.desc())
         .limit(limit)
@@ -126,6 +168,14 @@ def keys(engine: Engine, user_id: str | None, limit: int, offset: int) -> list[d
     )
     if user_id:
         statement = statement.where(ApiKey.user_id == user_id)
+    if status == "active":
+        statement = statement.where(
+            ApiKey.revoked_at.is_(None), ApiKey.expires_at.is_(None) | (ApiKey.expires_at > now)
+        )
+    elif status == "expired":
+        statement = statement.where(ApiKey.revoked_at.is_(None), ApiKey.expires_at <= now)
+    elif status == "revoked":
+        statement = statement.where(ApiKey.revoked_at.is_not(None))
     with Session(engine) as session:
         return [dict(row._mapping) for row in session.execute(statement)]
 
@@ -191,6 +241,8 @@ def requests(
     status: str | None,
     limit: int,
     offset: int,
+    *,
+    model: str | None = None,
 ) -> list[dict]:
     request = InferenceRequest
     statement = (
@@ -203,6 +255,7 @@ def requests(
             request.status,
             request.created_at,
             request.finished_at,
+            request.duration_ms,
             request.input_tokens,
             request.output_tokens,
             request.reserved_input_tokens,
@@ -217,6 +270,8 @@ def requests(
         statement = statement.where(request.api_key_id == key_id)
     if status:
         statement = statement.where(request.status == status)
+    if model:
+        statement = statement.where(Model.alias == model)
     with Session(engine) as session:
         return [
             dict(row._mapping)
@@ -228,8 +283,21 @@ def requests(
 
 def models(engine: Engine, limit: int, offset: int) -> list[dict]:
     fields = ModelConfiguration.model_fields
+    request = InferenceRequest
+    today = (request.model_id == Model.id) & (request.created_at >= quota_day_start())
     statement = (
-        select(*(getattr(Model, field) for field in fields), Model.is_active)
+        select(
+            *(getattr(Model, field) for field in fields),
+            Model.is_active,
+            select(func.count(request.id)).where(today).scalar_subquery().label("requests_today"),
+            select(
+                func.coalesce(func.sum(request.input_tokens), 0)
+                + func.coalesce(func.sum(request.output_tokens), 0)
+            )
+            .where(today)
+            .scalar_subquery()
+            .label("tokens_today"),
+        )
         .order_by(Model.alias)
         .limit(limit)
         .offset(offset)
@@ -270,23 +338,47 @@ def overview(engine: Engine) -> dict[str, int]:
     }
 
 
+def _totals() -> tuple:
+    request = InferenceRequest
+    return (
+        func.count(request.id).label("requests"),
+        func.count(request.id).filter(request.status == "failed").label("failed"),
+        func.coalesce(func.sum(request.input_tokens), 0).label("input_tokens"),
+        func.coalesce(func.sum(request.output_tokens), 0).label("output_tokens"),
+    )
+
+
 def activity(engine: Engine, days: int) -> list[dict]:
     first_day = quota_day_start() - timedelta(days=days - 1)
     request = InferenceRequest
     day = func.date(request.created_at)
+    latency = func.avg(request.duration_ms).filter(request.status == "completed")
     statement = (
-        select(
-            day.label("day"),
-            func.count(request.id).label("requests"),
-            (
-                func.coalesce(func.sum(request.input_tokens), 0)
-                + func.coalesce(func.sum(request.output_tokens), 0)
-            ).label("tokens"),
-        )
+        select(day.label("day"), *_totals(), func.round(latency).label("latency_ms"))
         .where(request.created_at >= first_day)
         .group_by(day)
     )
     with Session(engine) as session:
         totals = {row.day: row._mapping for row in session.execute(statement)}
+    empty = {"requests": 0, "failed": 0, "input_tokens": 0, "output_tokens": 0, "latency_ms": None}
     dates = [(first_day + timedelta(days=offset)).date().isoformat() for offset in range(days)]
-    return [dict(totals.get(date, {"day": date, "requests": 0, "tokens": 0})) for date in dates]
+    return [dict(totals.get(date, {"day": date, **empty})) for date in dates]
+
+
+def breakdown(engine: Engine, by: Literal["model", "key"], days: int, limit: int) -> list[dict]:
+    request = InferenceRequest
+    group = (Model.id, Model.alias) if by == "model" else (ApiKey.id, ApiKey.name)
+    tokens = func.sum(
+        func.coalesce(request.input_tokens, 0) + func.coalesce(request.output_tokens, 0)
+    )
+    statement = (
+        select(group[0].label("id"), group[1].label("name"), *_totals())
+        .join(ApiKey, ApiKey.id == request.api_key_id)
+        .join(Model, Model.id == request.model_id)
+        .where(request.created_at >= quota_day_start() - timedelta(days=days - 1))
+        .group_by(*group)
+        .order_by(tokens.desc(), func.count(request.id).desc())
+        .limit(limit)
+    )
+    with Session(engine) as session:
+        return [dict(row._mapping) for row in session.execute(statement)]

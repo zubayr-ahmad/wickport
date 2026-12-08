@@ -56,14 +56,24 @@ def test_operator_manages_access(settings, tmp_path):
         keys = client.get("/api/admin/keys", headers=HEADERS)
         assert api_key not in keys.text
         assert keys.headers["Cache-Control"] == "no-store"
+        assert keys.json()[0]["requests_today"] == 0
+        assert keys.json()[0]["last_used_at"] is None
+        assert client.get("/api/admin/users", headers=HEADERS).json()[0]["active_keys"] == 1
         assert client.get("/api/admin/overview", headers=HEADERS).json()["active_keys"] == 1
         activity = client.get("/api/admin/activity", headers=HEADERS).json()
         assert len(activity) == 7
         assert activity[-1]["day"] == utcnow().date().isoformat()
+        assert activity[-1]["failed"] == 0
+        breakdown = client.get("/api/admin/breakdown?by=model&days=30", headers=HEADERS)
+        assert breakdown.status_code == 200
+        assert breakdown.json() == []
 
         key_path = "/api/admin/keys/" + issued.json()["id"]
         assert client.delete(key_path, headers=HEADERS).status_code == 204
         assert client.get("/api/tags", headers=api_headers).status_code == 401
+        revoked = client.get("/api/admin/keys?status=revoked", headers=HEADERS).json()
+        assert [key["id"] for key in revoked] == [issued.json()["id"]]
+        assert client.get("/api/admin/keys?status=active", headers=HEADERS).json() == []
 
         assert client.delete("/api/admin/session", headers=HEADERS).status_code == 204
         assert client.get("/api/admin/keys", headers=HEADERS).status_code == 401

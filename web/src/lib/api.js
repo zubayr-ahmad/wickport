@@ -33,22 +33,22 @@ export async function availableModels(key) {
   return (await response.json()).models
 }
 
-export async function streamChat(key, model, messages, onText, signal) {
+export async function streamChat(key, body, onText, signal) {
   const response = await checked(await fetch("/api/chat", {
     method: "POST",
     headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, messages, stream: true }),
+    body: JSON.stringify({ ...body, stream: true }),
     signal,
   }))
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ""
-  let complete = false
+  let final = null
   function readLine(line) {
     if (!line.trim()) return
     const chunk = JSON.parse(line)
     if (chunk.error) throw new Error(chunk.error)
     if (chunk.message?.content) onText(chunk.message.content)
-    complete ||= chunk.done === true
+    if (chunk.done === true) final = chunk
   }
   try {
     while (true) {
@@ -60,7 +60,8 @@ export async function streamChat(key, model, messages, onText, signal) {
       for (const line of lines) readLine(line)
     }
     readLine(buffer)
-    if (!complete) throw new Error("The gateway closed the stream before the response finished.")
+    if (!final) throw new Error("The gateway closed the stream before the response finished.")
+    return { input_tokens: final.prompt_eval_count, output_tokens: final.eval_count }
   } finally {
     await reader.cancel()
     reader.releaseLock()

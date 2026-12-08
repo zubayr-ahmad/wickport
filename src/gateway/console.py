@@ -2,7 +2,7 @@ from collections import deque
 from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
@@ -73,6 +73,7 @@ def database(request: Request) -> Engine:
 DB = Annotated[Engine, Depends(database)]
 Limit = Annotated[int, Query(ge=1, le=500)]
 Offset = Annotated[int, Query(ge=0)]
+Days = Annotated[int, Query(ge=1, le=180)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
 
@@ -170,10 +171,11 @@ def update_user(user_id: str, body: Status, engine: DB) -> None:
 def list_keys(
     engine: DB,
     user_id: str | None = None,
+    status: Literal["active", "expired", "revoked"] | None = None,
     limit: Limit = 100,
     offset: Offset = 0,
 ) -> list[dict]:
-    return admin.keys(engine, user_id, limit, offset)
+    return admin.keys(engine, user_id, limit, offset, status=status)
 
 
 @protected.post("/keys", status_code=201)
@@ -219,19 +221,15 @@ def overview(engine: DB) -> dict[str, int]:
 
 
 @protected.get("/activity")
-def daily_activity(engine: DB, days: Annotated[int, Query(ge=1, le=90)] = 7) -> list[dict]:
+def daily_activity(engine: DB, days: Days = 7) -> list[dict]:
     return admin.activity(engine, days)
 
 
-@protected.get("/usage")
-def usage(
-    engine: DB,
-    key_id: str | None = None,
-    today: bool = True,
-    limit: Limit = 100,
-    offset: Offset = 0,
+@protected.get("/breakdown")
+def usage_breakdown(
+    engine: DB, by: Literal["model", "key"], days: Days = 7, limit: Limit = 10
 ) -> list[dict]:
-    return admin.usage(engine, key_id, limit, offset, today=today)
+    return admin.breakdown(engine, by, days, limit)
 
 
 @protected.get("/requests")
@@ -239,10 +237,11 @@ def requests(
     engine: DB,
     key_id: str | None = None,
     status: str | None = None,
+    model: str | None = None,
     limit: Limit = 100,
     offset: Offset = 0,
 ) -> list[dict]:
-    return admin.requests(engine, key_id, status, limit, offset)
+    return admin.requests(engine, key_id, status, limit, offset, model=model)
 
 
 @protected.post("/requests/{request_id}/reconcile", status_code=204)

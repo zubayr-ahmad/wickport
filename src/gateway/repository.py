@@ -29,6 +29,11 @@ def authenticate(session: Session, raw_key: str) -> ApiKey:
     return key
 
 
+def charged_tokens(actual, reserved):
+    """Count actual usage for completed requests and the reservation for the rest."""
+    return case((InferenceRequest.status == RequestStatus.COMPLETED, actual), else_=reserved)
+
+
 def _check_admission_limits(
     session: Session,
     key: ApiKey,
@@ -51,22 +56,10 @@ def _check_admission_limits(
     used_input, used_output = session.execute(
         select(
             func.coalesce(
-                func.sum(
-                    case(
-                        (request.status == RequestStatus.COMPLETED, request.input_tokens),
-                        else_=request.reserved_input_tokens,
-                    )
-                ),
-                0,
+                func.sum(charged_tokens(request.input_tokens, request.reserved_input_tokens)), 0
             ),
             func.coalesce(
-                func.sum(
-                    case(
-                        (request.status == RequestStatus.COMPLETED, request.output_tokens),
-                        else_=request.reserved_output_tokens,
-                    )
-                ),
-                0,
+                func.sum(charged_tokens(request.output_tokens, request.reserved_output_tokens)), 0
             ),
         ).where(request.api_key_id == key.id, request.created_at >= quota_day_start(admitted_at))
     ).one()
