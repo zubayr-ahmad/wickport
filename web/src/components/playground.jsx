@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { Suspense, lazy, useEffect, useRef, useState } from "react"
 import { ArrowUp, Bot, KeyRound, MessageSquare, SquarePen, Square, Unplug } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { PasswordInput } from "@/components/ui/input"
@@ -12,6 +12,14 @@ const suggestions = [
   "Write a haiku about running AI models locally.",
   "List three ways to reduce token usage in a prompt.",
 ]
+
+const Markdown = lazy(() => import("./markdown").then((module) => ({ default: module.Markdown })))
+
+function Reply({ content, streaming }) {
+  return <div className={"markdown" + (streaming ? " streaming" : "")}>
+    <Suspense fallback={<p>{content}</p>}><Markdown>{content}</Markdown></Suspense>
+  </div>
+}
 
 function Stats({ stats }) {
   return <span className="message-stats">
@@ -128,11 +136,11 @@ export function Playground() {
             ? <article className="message user" key={index}><p>{message.content}</p></article>
             : <article className="message assistant" key={index}>
               <span className="message-avatar" aria-hidden="true"><Bot size={16} /></span>
-              <div><p>{message.content}</p><footer><Stats stats={message.stats} /><CopyButton value={message.content} label="Copy reply" /></footer></div>
+              <div><Reply content={message.content} /><footer><Stats stats={message.stats} /><CopyButton value={message.content} label="Copy reply" /></footer></div>
             </article>)}
           {busy && <article className="message assistant" aria-live="off">
             <span className="message-avatar" aria-hidden="true"><Bot size={16} /></span>
-            <div><p className={reply ? "streaming" : "thinking"}>{reply || "Thinking"}</p></div>
+            <div>{reply ? <Reply content={reply} streaming /> : <p className="thinking">Thinking</p>}</div>
           </article>}
         </div>
         <form className="composer" onSubmit={send}>
