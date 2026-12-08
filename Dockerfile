@@ -13,7 +13,10 @@ WORKDIR /app
 COPY pyproject.toml uv.lock LICENSE ./
 RUN uv sync --locked --no-dev --no-install-project
 COPY src ./src
-RUN uv sync --locked --no-dev --no-editable
+ARG WICKPORT_BUILD_VERSION=0.0.0.dev0
+RUN SETUPTOOLS_SCM_PRETEND_VERSION="$WICKPORT_BUILD_VERSION" \
+    uv sync --locked --no-dev --no-editable \
+    && .venv/bin/python -c 'import sys; from importlib.metadata import version; assert version("wickport") == sys.argv[1]' "$WICKPORT_BUILD_VERSION"
 
 FROM python:3.14-slim
 LABEL org.opencontainers.image.title="Wickport" org.opencontainers.image.licenses="MIT"
